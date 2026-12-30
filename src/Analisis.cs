@@ -105,13 +105,13 @@ namespace TelemetriaCanopolis
                 int g1 = f.Lugares.Count(s => s.Grupo == 1), g2 = f.Lugares.Count(s => s.Grupo == 2);
                 f.Nota = "Se cortan sus sitios, no el programa";
                 f.Sospechoso &= g1 + g2 == 0 && f.Lugares.Count > 0;
-                if (g1 > 0) { f.Consejo = "Bloquear"; f.Hace = "Envía telemetría: se conectó a " + Cuantos(g1) + " de telemetría."; f.Pierdes = "Los sitios están en el detalle."; }
+                if (g1 > 0) { f.Consejo = "Bloquear"; f.Hace = "Envía telemetría: se conectó a " + Cuantos(g1) + " de telemetría."; f.Pierdes = "Algo suyo podría fallar; se puede deshacer."; }
                 else if (g2 > 0) { f.Consejo = "Opcional"; f.Hace = "Posible telemetría: se conectó a " + Cuantos(g2) + " de rastreo o publicidad."; f.Pierdes = "Algo podría fallar; tú decides."; }
                 else if (f.Sospechoso) { f.Consejo = "Tú decides"; f.Hace = "Se conectó sin una ventana abierta, a " + Cuantos(f.Lugares.Count) + " fuera de las listas."; f.Pierdes = "Puede ser normal, como buscar una actualización."; }
                 if (!f.PuedeBloquear && f.Estado == Estado.Activo) f.Pierdes = "Sus sitios no se pueden bloquear; mira el detalle.";
                 f.Marcado = f.Estado != Estado.Bloqueado && f.Lugares.Any(s => s.Marcado && !s.Bloqueado);
             }
-            return filas;
+            return filas.OrderBy(f => f.PuedeBloquear || f.ConRespaldo ? 0 : 1).ToList();
         }
 
         public static void Actualizar(Fila f)

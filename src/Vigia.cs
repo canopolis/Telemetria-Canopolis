@@ -59,7 +59,7 @@ namespace TelemetriaCanopolis
             using (var fin = new ManualResetEvent(false)) if (reloj != null && reloj.Dispose(fin)) fin.WaitOne(5000);
             try { if (oyente != null) { oyente.Enabled = false; oyente.Dispose(); } } catch (Exception) { }
             try { arranques?.Stop(); arranques?.Dispose(); } catch (Exception) { }
-            Restablecer(); lock (llave) Guardar();
+            Restablecer(); lock (llave) { Unir(); Guardar(); }
         }
         // Deja el registro de Windows como estaba, incluso si el programa se cerró de golpe la vez anterior.
         public static void Restablecer()
@@ -67,6 +67,18 @@ namespace TelemetriaCanopolis
             using (var k = Registry.LocalMachine.OpenSubKey(Clave, true))
                 if (k?.GetValue("RegistroDns") != null)
                     try { using (var c = new EventLogConfiguration(Registro)) { c.IsEnabled = false; c.SaveChanges(); } k.DeleteValue("RegistroDns"); } catch (Exception) { }
+        }
+
+        // De los que duraron un instante a veces solo se sabe el nombre: se juntan con el mismo .exe ya ubicado, si hay uno solo.
+        void Unir()
+        {
+            foreach (var x in Vistos.Where(k => !k.Value.Ruta.Contains("\\")).ToList())
+            {
+                var igual = Vistos.Values.Where(v => v.Ruta.Contains("\\") && Path.GetFileName(v.Ruta).Equals(x.Value.Ruta, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (igual.Count != 1) continue;
+                foreach (var s in x.Value.Sitios) { igual[0].Sitios.TryGetValue(s.Key, out int n); igual[0].Sitios[s.Key] = n + s.Value; }
+                Vistos.Remove(x.Key);
+            }
         }
 
         void LeerServicios()

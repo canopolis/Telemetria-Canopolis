@@ -93,6 +93,12 @@ namespace TelemetriaCanopolis
             var bp = new Border { Child = abajo, BorderBrush = Linea, BorderThickness = new Thickness(0, 1, 0, 0) }; DockPanel.SetDock(bp, Dock.Bottom); d.Children.Add(bp);
             foreach (var x in new[] { arriba, cabeza }) if (x != null) { DockPanel.SetDock(x, Dock.Top); d.Children.Add(x); }
             d.Children.Add(new ScrollViewer { Content = lista, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false });
+            if (cabeza is Border cb && cb.Child is Grid cg)
+            {
+                // Los títulos se alinean con las columnas aunque aparezca la barra de desplazamiento.
+                var sv = d.Children.OfType<ScrollViewer>().Last(); var m0 = cg.Margin;
+                sv.ScrollChanged += (o, e) => cg.Margin = new Thickness(m0.Left, m0.Top, m0.Right + (sv.ComputedVerticalScrollBarVisibility == Visibility.Visible ? SystemParameters.VerticalScrollBarWidth : 0), m0.Bottom);
+            }
             cuerpo.Children.Clear(); cuerpo.Children.Add(d);
         }
         static DockPanel Titulo(string a, string b, UIElement derecha = null)

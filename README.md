@@ -1,9 +1,14 @@
 # Telemetría Canópolis
 
-Programa para Windows que muestra qué programas conocidos envían telemetría, explica qué hace cada uno y recomienda cuáles se pueden bloquear.
+Programa para Windows 10 y 11 que mira qué programas se conectan a internet, compara esos sitios con listas públicas de telemetría, explica qué hace cada uno y permite bloquearlo o deshacerlo.
 
-**Estado: boceto. Todavía no hay programa para descargar.**
+- Descarga: en [Releases](https://github.com/canopolis/Telemetria-Canopolis/releases). Se descomprime y se abre; no se instala.
+- Pide permiso de administrador porque lee las conexiones de Windows y cambia ajustes.
+- No envía nada de lo que ve. Solo se conecta para bajar las listas.
+- Antes de cambiar algo guarda cómo estaba. Para quitarlo, usa primero "Deshacer todo".
 
-![Boceto](boceto.png)
+## Listas que usa
 
-Parte de las listas de [WindowsSpyBlocker](https://github.com/crazy-max/WindowsSpyBlocker), de CrazyMax, con licencia MIT (ver `LICENCIA-WindowsSpyBlocker.txt`).
+Se bajan de su página original y no se copian aquí: [Block-Telemetry](https://github.com/NephVx2/Block-Telemetry), [HaGeZi](https://github.com/hagezi/dns-blocklists), [Disable-AdobeTelemetry](https://github.com/SysAdminDoc/Disable-AdobeTelemetry), [nvidia-telemetry-block](https://github.com/upnorthmedia/nvidia-telemetry-block), [ShadowWhisperer](https://github.com/ShadowWhisperer/BlockLists) y [a-dove-is-dumb](https://github.com/ignaciocastro/a-dove-is-dumb).
+
+La idea nació de [WindowsSpyBlocker](https://github.com/crazy-max/WindowsSpyBlocker), de CrazyMax. No se usa su código ni sus listas.
