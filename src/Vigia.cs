@@ -77,8 +77,10 @@ namespace TelemetriaCanopolis
             lock (llave) foreach (var x in g) { x.Value.Sort(); servicios[x.Key] = string.Join(", ", x.Value); if (x.Value.Contains("Dnscache")) dnscache = x.Key; }
         }
 
+        public static Action<string> Traza;
         void Dns(EventRecord r)
         {
+            Traza?.Invoke("DNS " + r.ProcessId + " " + r.Properties[0].Value + " ruta=" + Ruta(r.ProcessId ?? 0));
             int pid = r.ProcessId ?? 0; string d = (r.Properties[0].Value as string ?? "").TrimEnd('.').ToLowerInvariant();
             if (r.Properties.Count > 4 && r.Properties[4].Value is string res)
                 lock (llave) foreach (var x in res.Split(';')) if (IPAddress.TryParse(x.Trim(), out var ip)) nombres[Ip(ip)] = d;

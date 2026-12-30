@@ -45,10 +45,10 @@ namespace TelemetriaCanopolis
             Debe(Listas.Buscar("telemetry.nvidia.com")?.Grupo == 1, "nvidia es telemetría"); Debe(Listas.Buscar("canopolis.info") == null, "canopolis.info limpio"); Debe(Sitios.PorQueNo("settings-win.data.microsoft.com") != null, "microsoft no va a hosts");
             Motor.BuscarAntivirus(); Di("Antivirus: " + Motor.Antivirus); var ins = Motor.LeerInstalados(); Debe(ins.Count > 5, "instalados: " + ins.Count);
             using (var c = new System.Diagnostics.Eventing.Reader.EventLogConfiguration("Microsoft-Windows-DNS-Client/Operational")) Di("registro DNS antes: " + c.IsEnabled);
-            var v = new Vigia(); v.Empezar(); Thread.Sleep(4000);
+            Vigia.Traza = t => { lock (w) Di(t); }; var v = new Vigia(); v.Empezar(); Thread.Sleep(4000);
             // Un programa cualquiera (curl) que se conecta solo a un sitio de telemetría y a uno normal.
             string cu = @"C:\pruebatele\curl.exe"; Directory.CreateDirectory(@"C:\pruebatele"); File.Copy(Path.Combine(Environment.SystemDirectory, "curl.exe"), cu, true);
-            foreach (var u in new[] { "https://telemetry.nvidia.com", "https://example.com" }) { var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(cu, "-s -m 8 --retry 2 --retry-delay 1 --retry-all-errors -o NUL " + u) { UseShellExecute = false, CreateNoWindow = true }); p.WaitForExit(); }
+            foreach (var u in new[] { "https://telemetry.nvidia.com", "https://example.com" }) { var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(cu, "-s -m 8 --retry 2 --retry-delay 1 --retry-all-errors -o NUL " + u) { UseShellExecute = false, CreateNoWindow = true }); p.WaitForExit(); lock (w) Di("curl pid " + p.Id + " salida " + p.ExitCode); }
             Thread.Sleep(20000); v.Dispose(); Di("aviso: " + v.Aviso);
             foreach (var q in v.Vistos.Values) Di("  " + q.Ruta + " [" + q.Servicio + "] abierto=" + q.Abierto + " " + string.Join(", ", q.Sitios.Select(s => s.Key + "x" + s.Value)));
             using (var c = new System.Diagnostics.Eventing.Reader.EventLogConfiguration("Microsoft-Windows-DNS-Client/Operational")) Debe(!c.IsEnabled, "registro DNS quedó apagado");
