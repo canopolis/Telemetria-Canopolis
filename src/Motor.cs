@@ -77,11 +77,26 @@ namespace TelemetriaCanopolis
                         using (var k = b.OpenSubKey(ruta)) vacio = k != null && k.ValueCount == 0;
                         if (vacio) b.DeleteSubKey(ruta, false);
                     }
+                    // Marca lo que sí quedó bloqueado, para notar después si algo lo vuelve a encender.
+                    using (var k = b.CreateSubKey(Raiz + @"\Logrado")) if (aplicar && malos.Count == 0) k.SetValue(p.Id, 1); else k.DeleteValue(p.Id, false);
                     if (malos.Count == 0) errores.DeleteValue(p.Id, false);
                     else { fallos++; errores.SetValue(p.Id, string.Join(" ", malos.Distinct())); }
                 }
             return fallos;
         }
+
+        public static List<Programa> Reactivados()
+        {
+            using (var b = HKLM()) using (var k = b.OpenSubKey(Raiz + @"\Logrado")) return Catalogo.Todos.Where(p => k?.GetValue(p.Id) != null && TieneRespaldo(p.Id) && Ver(p) == Estado.Parcial).ToList();
+        }
+        public static int DeshacerTodo()
+        {
+            int n = Ejecutar(false, Catalogo.Todos.Where(p => TieneRespaldo(p.Id)).ToList());
+            try { TelemetriaCanopolis.Sitios.DesbloquearTodo(); } catch (Exception) { n++; }
+            return n;
+        }
+        public static int Ajuste(string n, int normal) { using (var b = HKLM()) using (var k = b.OpenSubKey(Raiz + @"\Ajustes")) return k?.GetValue(n) is int v ? v : normal; }
+        public static void Ajuste(string n, bool v) { using (var b = HKLM()) using (var k = b.CreateSubKey(Raiz + @"\Ajustes")) k.SetValue(n, v ? 1 : 0); }
 
         public static void BuscarAntivirus()
         {

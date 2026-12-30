@@ -30,6 +30,14 @@ namespace TelemetriaCanopolis
             var hay = new HashSet<string>(Leer().bloque, StringComparer.OrdinalIgnoreCase);
             return r.Where(x => hay.Contains(x.Key)).ToDictionary(x => x.Key, x => x.Value, StringComparer.OrdinalIgnoreCase);
         }
+        // Los que este programa bloqueó y alguien borró del archivo hosts.
+        public static List<string> Borrados()
+        {
+            var hay = new HashSet<string>(Leer().bloque, StringComparer.OrdinalIgnoreCase);
+            using (var k = Registry.LocalMachine.OpenSubKey(Clave)) return (k?.GetValueNames() ?? new string[0]).Where(n => !hay.Contains(n)).ToList();
+        }
+        public static void Reponer() { var d = Borrados(); if (d.Count > 0) Escribir(Leer().bloque.Concat(d)); }
+        public static void DesbloquearTodo() { using (var k = Registry.LocalMachine.OpenSubKey(Clave)) if (k == null) return; Desbloquear(Leer().bloque.Concat(Bloqueados().Keys).Concat(Borrados()).ToList()); }
         static (string antes, List<string> bloque, string despues) Leer()
         {
             string t = File.Exists(Hosts) ? File.ReadAllText(Hosts, Latin) : "";

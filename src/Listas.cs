@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -14,8 +15,12 @@ namespace TelemetriaCanopolis
     {
         public string Id, Nombre, Original, Formato; public int Grupo; public bool Sufijo;
         public string Estado = "Sin descargar"; public DateTime? Fecha;
-        public readonly Dictionary<string, string> Sitios = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        // El grupo 1 guarda el nombre y su categoría; el grupo 2 (cientos de miles) solo una huella de 8 bytes por sitio.
+        Dictionary<string, string> sitios = new Dictionary<string, string>(); ulong[] huellas = new ulong[0];
+        public int Cuantos => Grupo == 1 ? sitios.Count : huellas.Length;
+        static ulong Huella(string d) { ulong h = 14695981039346656037UL; foreach (char c in d) { h ^= c; h *= 1099511628211UL; } return h; }
         string Archivo => Path.Combine(Listas.Carpeta, Id + ".txt");
+        string Nuevo => Path.Combine(Listas.Carpeta, Id + ".nuevo");
         string Marca => Path.Combine(Listas.Carpeta, Id + ".etag");
         public string Url
         {
@@ -40,31 +45,37 @@ namespace TelemetriaCanopolis
                     if (File.Exists(Archivo) && File.Exists(Marca)) { var e = File.ReadAllText(Marca).Trim(); if (e != "") r.Headers[HttpRequestHeader.IfNoneMatch] = e; }
                     try
                     {
-                        using (var p = (HttpWebResponse)r.GetResponse()) using (var s = new StreamReader(p.GetResponseStream(), Encoding.UTF8))
+                        using (var p = (HttpWebResponse)r.GetResponse())
                         {
-                            string texto = s.ReadToEnd();
-                            if (Leer(texto).Count == 0) throw new InvalidDataException("la dirección ya no trae una lista");
-                            File.WriteAllText(Archivo, texto); File.WriteAllText(Marca, p.Headers[HttpResponseHeader.ETag] ?? "");
+                            using (var s = p.GetResponseStream()) using (var a = File.Create(Nuevo)) s.CopyTo(a);
+                            if (!Leer(Nuevo).Any()) throw new InvalidDataException("la dirección ya no trae una lista");
+                            File.Copy(Nuevo, Archivo, true); File.WriteAllText(Marca, p.Headers[HttpResponseHeader.ETag] ?? "");
                         }
                     }
                     catch (WebException w) when ((w.Response as HttpWebResponse)?.StatusCode == HttpStatusCode.NotModified) { File.SetLastWriteTimeUtc(Marca, DateTime.UtcNow); }
                 }
                 catch (Exception e) { fallo = e.Message; }
-            Sitios.Clear(); Fecha = null;
-            if (File.Exists(Archivo)) { foreach (var x in Leer(File.ReadAllText(Archivo))) Sitios[x.Key] = x.Value; Fecha = File.GetLastWriteTime(Archivo); }
-            Estado = fallo == null ? "Al día" : Sitios.Count > 0 ? "No se pudo actualizar; uso la copia guardada" : "No se pudo descargar";
+            try { File.Delete(Nuevo); } catch (IOException) { }
+            if (File.Exists(Archivo) && (Cuantos == 0 || Fecha != File.GetLastWriteTime(Archivo)))
+            {
+                if (Grupo == 1) { var n = new Dictionary<string, string>(); foreach (var x in Leer(Archivo)) n[x.Key] = x.Value; sitios = n; }
+                else huellas = Leer(Archivo).Select(x => Huella(x.Key)).Distinct().OrderBy(x => x).ToArray();
+                Fecha = File.GetLastWriteTime(Archivo);
+            }
+            Estado = fallo == null ? "Al día" : Cuantos > 0 ? "No se pudo actualizar; uso la copia guardada" : "No se pudo descargar";
         }
 
         static readonly Regex Dominio = new Regex(@"^(?=.{4,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z][a-z0-9-]{1,61}$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
         public static bool EsDominio(string d) => Dominio.IsMatch(d);
 
-        Dictionary<string, string> Leer(string texto)
+        IEnumerable<KeyValuePair<string, string>> Leer(string archivo)
         {
-            var r = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            void Poner(string d, string cat) { d = d.Trim().TrimEnd('.').ToLowerInvariant(); if (EsDominio(d)) r[d] = cat; }
+            KeyValuePair<string, string>? r = null;
+            void Poner(string d, string cat) { d = d.Trim().TrimEnd('.').ToLowerInvariant(); if (EsDominio(d)) r = new KeyValuePair<string, string>(d, cat); }
             string cat2 = ""; bool dentro = Formato != "ps1" && Formato != "psd1";
-            foreach (var cruda in texto.Split('\n'))
+            foreach (var cruda in File.ReadLines(archivo))
             {
+                r = null;
                 string l = cruda.Trim();
                 if (l == "" || l[0] == '#' || l[0] == '!') continue;
                 switch (Formato)
@@ -87,15 +98,15 @@ namespace TelemetriaCanopolis
                         else if (dentro) Poner(l.Trim('\'', '"', ','), "Adobe");
                         break;
                 }
+                if (r != null) yield return r.Value;
             }
-            return r;
         }
 
         public Hallazgo Buscar(string d)
         {
             for (string x = d; x != null;)
             {
-                if (Sitios.TryGetValue(x, out var c)) return new Hallazgo { Grupo = Grupo, Lista = Nombre, Categoria = c };
+                string c = null; if (Grupo == 1 ? sitios.TryGetValue(x, out c) : Array.BinarySearch(huellas, Huella(x)) >= 0) return new Hallazgo { Grupo = Grupo, Lista = Nombre, Categoria = c };
                 int p = Sufijo ? x.IndexOf('.') : -1;
                 x = p > 0 && x.IndexOf('.', p + 1) > 0 ? x.Substring(p + 1) : null;
             }

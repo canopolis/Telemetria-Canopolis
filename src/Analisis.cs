@@ -8,12 +8,15 @@ using Bloqueo = TelemetriaCanopolis.Sitios;
 
 namespace TelemetriaCanopolis
 {
-    class Sitio { public string Dominio, Lista, Categoria, PorQueNo; public int Veces, Grupo; public bool Marcado, Bloqueado; }
+    class Sitio { public string Dominio, Lista, Categoria, PorQueNo; public int Veces, Cortes, Grupo; public DateTime Ultima; public bool Marcado, Bloqueado; }
     class Fila
     {
         public Programa P; public Estado Estado; public string Nombre, Fabricante, Hace, Nota, Pierdes, Ruta, Archivo, Consejo = "Normal", Error;
         public bool Marcado, ConRespaldo, Sospechoso; public List<Sitio> Lugares = new List<Sitio>();
         public bool PuedeBloquear => P != null ? !(P.Id == "defender" && Motor.Antivirus == null) : Lugares.Any(s => s.PorQueNo == null && !s.Bloqueado);
+        public int Cortes => Lugares.Sum(s => s.Cortes);
+        public bool Visto => Lugares.Any(s => s.Ultima > DateTime.MinValue && (P == null || s.Grupo > 0));
+        public string Cuando => Visto ? "Visto en tu PC: " + Lugares.Where(s => P == null || s.Grupo > 0).Max(s => s.Ultima).ToString("dd/MM/yyyy HH:mm") : P != null ? "No visto aún; es lo que dice su fabricante" : "";
         public bool ConTelemetria => P != null || Lugares.Any(s => s.Grupo > 0);
     }
 
@@ -39,6 +42,7 @@ namespace TelemetriaCanopolis
             if (v.Servicio.Contains("wuauserv") || v.Servicio.Contains("UsoSvc") || e == "mousocoreworker.exe" || e == "usoclient.exe") return "update";
             return r.StartsWith(win + @"\") ? "windows" : null;
         }
+        static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string, string)> fichas = new System.Collections.Concurrent.ConcurrentDictionary<string, (string, string)>();
         static string Cuantos(int n) => n == 1 ? "1 sitio" : n + " sitios";
 
         public static List<Fila> Revisar(List<Instalado> instalados, IEnumerable<Visto> vistos)
@@ -68,7 +72,8 @@ namespace TelemetriaCanopolis
                 if (f == null)
                 {
                     string nombre = "", fab = "";
-                    try { var i = FileVersionInfo.GetVersionInfo(v.Ruta); nombre = (string.IsNullOrWhiteSpace(i.FileDescription) ? i.ProductName : i.FileDescription) ?? ""; fab = i.CompanyName ?? ""; } catch (Exception) { }
+                    if (!fichas.TryGetValue(v.Ruta, out var fi)) { try { var i = FileVersionInfo.GetVersionInfo(v.Ruta); fi = ((string.IsNullOrWhiteSpace(i.FileDescription) ? i.ProductName : i.FileDescription) ?? "", i.CompanyName ?? ""); } catch (Exception) { fi = ("", ""); } fichas[v.Ruta] = fi; }
+                    nombre = fi.Item1; fab = fi.Item2;
                     nombre = nombre.Trim() == "" ? exe : nombre.Trim();
                     if (filas.Any(x => x.Nombre == nombre)) nombre += " (" + exe + ")";
                     f = new Fila { Nombre = nombre, Fabricante = fab.Trim(), Archivo = exe, Ruta = v.Ruta, Sospechoso = !v.Abierto && !nav };
@@ -80,9 +85,9 @@ namespace TelemetriaCanopolis
                     var h = Listas.Buscar(s.Key);
                     if (f.P != null && h == null) continue;
                     var ya = f.Lugares.FirstOrDefault(x => x.Dominio == s.Key);
-                    if (ya != null) { ya.Veces += s.Value; continue; }
+                    if (ya != null) { ya.Veces += s.Value.Veces; ya.Cortes += s.Value.Cortes; if (s.Value.Ultima > ya.Ultima) ya.Ultima = s.Value.Ultima; continue; }
                     string no = f.P != null && f.P.Id != "adobe" ? "Lo corta el ajuste de este programa." : Bloqueo.PorQueNo(s.Key);
-                    f.Lugares.Add(new Sitio { Dominio = s.Key, Veces = s.Value, Grupo = h?.Grupo ?? 0, Lista = h?.Lista, Categoria = h?.Categoria, PorQueNo = no, Marcado = h?.Grupo == 1 && no == null });
+                    f.Lugares.Add(new Sitio { Dominio = s.Key, Veces = s.Value.Veces, Cortes = s.Value.Cortes, Ultima = s.Value.Ultima, Grupo = h?.Grupo ?? 0, Lista = h?.Lista, Categoria = h?.Categoria, PorQueNo = no, Marcado = h?.Grupo == 1 && no == null });
                 }
             }
             // Lo ya bloqueado sigue a la vista aunque ese programa no se haya conectado hoy.
@@ -102,11 +107,12 @@ namespace TelemetriaCanopolis
                 f.Lugares = f.Lugares.OrderBy(s => s.Grupo == 0 ? 3 : s.Grupo).ThenByDescending(s => s.Veces).ToList();
                 Actualizar(f);
                 if (f.P != null) { f.Marcado = f.P.Consejo == Consejo.Bloquear && f.Estado != Estado.Bloqueado && f.PuedeBloquear; continue; }
-                int g1 = f.Lugares.Count(s => s.Grupo == 1), g2 = f.Lugares.Count(s => s.Grupo == 2);
+                int g1 = f.Lugares.Count(s => s.Grupo == 1), g2 = f.Lugares.Count(s => s.Grupo == 2); bool sinNombre = f.Lugares.Count > 0 && f.Lugares.All(s => !Lista.EsDominio(s.Dominio));
                 f.Nota = "Se cortan sus sitios, no el programa";
                 f.Sospechoso &= g1 + g2 == 0 && f.Lugares.Count > 0;
                 if (g1 > 0) { f.Consejo = "Bloquear"; f.Hace = "Envía telemetría: se conectó a " + Cuantos(g1) + " de telemetría."; f.Pierdes = "Algo suyo podría fallar; se puede deshacer."; }
                 else if (g2 > 0) { f.Consejo = "Opcional"; f.Hace = "Posible telemetría: se conectó a " + Cuantos(g2) + " de rastreo o publicidad."; f.Pierdes = "Algo podría fallar; tú decides."; }
+                else if (f.Sospechoso && sinNombre) { f.Consejo = "Tú decides"; f.Hace = "Se conectó sin una ventana abierta, a direcciones sin nombre. Puede usar su propio DNS."; f.Pierdes = ""; }
                 else if (f.Sospechoso) { f.Consejo = "Tú decides"; f.Hace = "Se conectó sin una ventana abierta, a " + Cuantos(f.Lugares.Count) + " fuera de las listas."; f.Pierdes = "Puede ser normal, como buscar una actualización."; }
                 if (!f.PuedeBloquear && f.Estado == Estado.Activo) f.Pierdes = "Sus sitios no se pueden bloquear; mira el detalle.";
                 f.Marcado = f.Estado != Estado.Bloqueado && f.Lugares.Any(s => s.Marcado && !s.Bloqueado);

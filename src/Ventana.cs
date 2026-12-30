@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -30,12 +29,13 @@ namespace TelemetriaCanopolis
 </ResourceDictionary>";
         static readonly ResourceDictionary R = (ResourceDictionary)XamlReader.Parse(Estilos);
 
-        internal static int Minutos = 10;
-        internal List<Fila> filas = new List<Fila>(); internal List<Instalado> instalados = new List<Instalado>(); internal string aviso;
-        internal readonly Grid cuerpo = new Grid(); int vista; CancellationTokenSource corte;
+        readonly Guardian g0; List<Fila> filas => g0.Filas; List<Instalado> instalados => g0.Instalados;
+        readonly Grid cuerpo = new Grid(); int vista; Action vivo; readonly System.Windows.Threading.DispatcherTimer pulso;
+        internal bool Salir;
 
-        public Ventana()
+        public Ventana(Guardian guardian)
         {
+            g0 = guardian;
             Title = "Telemetría Canópolis"; FontFamily = new FontFamily("Verdana"); FontSize = 13; Foreground = Texto; Background = Brushes.White;
             Icon = BitmapFrame.Create(new Uri("pack://application:,,,/icono.ico"));
             Width = Math.Min(1180, SystemParameters.WorkArea.Width); Height = Math.Min(760, SystemParameters.WorkArea.Height); MinWidth = 960; MinHeight = 520;
@@ -53,8 +53,9 @@ namespace TelemetriaCanopolis
             DockPanel.SetDock(barra, Dock.Top); todo.Children.Add(barra); todo.Children.Add(cuerpo);
             var marco = new Border { Child = todo, Background = Brushes.White, BorderBrush = Naranja, BorderThickness = new Thickness(1) }; Content = marco;
             StateChanged += (s, e) => marco.Padding = new Thickness(WindowState == WindowState.Maximized ? 7 : 0);
-            Loaded += async (s, e) => { if (Minutos > 0) await Vigilar(); };
-            Closing += (s, e) => corte?.Cancel();
+            pulso = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(2) }; pulso.Tick += (s, e) => vivo?.Invoke();
+            IsVisibleChanged += (s, e) => { if (IsVisible) pulso.Start(); else pulso.Stop(); };
+            Closing += (s, e) => { if (Salir) return; e.Cancel = true; Hide(); g0.AvisarOculto(); };
         }
 
         // ---------- piezas ----------
@@ -87,7 +88,7 @@ namespace TelemetriaCanopolis
 
         void Mostrar(UIElement arriba, UIElement cabeza, UIElement lista, string pie, params UIElement[] botones)
         {
-            var d = new DockPanel();
+            vivo = null; var d = new DockPanel();
             var abajo = new DockPanel { Margin = new Thickness(24, 14, 24, 14) }; var der = Fila_(botones); DockPanel.SetDock(der, Dock.Right); abajo.Children.Add(der);
             var tp = T(pie, Gris); tp.VerticalAlignment = VerticalAlignment.Center; abajo.Children.Add(tp);
             var bp = new Border { Child = abajo, BorderBrush = Linea, BorderThickness = new Thickness(0, 1, 0, 0) }; DockPanel.SetDock(bp, Dock.Bottom); d.Children.Add(bp);
@@ -109,8 +110,8 @@ namespace TelemetriaCanopolis
         }
         StackPanel ConPestanas(DockPanel titulo)
         {
-            var p = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(24, 0, 24, 0) }; string[] n = { "Con telemetría", "Todo lo instalado", "Sospechosos" };
-            for (int i = 0; i < 3; i++)
+            var p = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(24, 0, 24, 0) }; string[] n = { "Inicio", "Con telemetría", "Sospechosos", "Todo lo instalado" };
+            for (int i = 0; i < 4; i++)
             {
                 int k = i; var b = new Button { Style = (Style)R["Plano"], Margin = new Thickness(0, 0, 26, 0), Content = new Border { BorderBrush = Naranja, BorderThickness = new Thickness(0, 0, 0, i == vista ? 3 : 0), Padding = new Thickness(0, 6, 0, i == vista ? 6 : 9), Child = T(n[i], i == vista ? Fuerte : Gris, i == vista) } };
                 b.Click += (s, e) => Ver(k); p.Children.Add(b);
@@ -119,45 +120,60 @@ namespace TelemetriaCanopolis
         }
 
         // ---------- pantallas ----------
-        internal void PantallaRevisando(string que, double parte, string detalle, Action terminar)
-        {
-            var pista = new Border { Background = B("#eceef0"), CornerRadius = new CornerRadius(7), Height = 14, Margin = new Thickness(24, 14, 24, 12) }; var g = new Grid();
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.001, parte), GridUnitType.Star) }); g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.001, 1 - parte), GridUnitType.Star) });
-            g.Children.Add(new Border { Background = Naranja, CornerRadius = new CornerRadius(7) }); pista.Child = g;
-            var t = T(detalle); t.Margin = new Thickness(24, 0, 24, 0);
-            Mostrar(Titulo("Revisando tu PC", "Miro qué programas se conectan y a dónde. Puedes seguir usando la PC. No se cambia nada y nadie recibe estos datos."), null, Pila(pista, t), que, terminar == null ? null : Boton("Terminar ahora", terminar, true));
-            ((FrameworkElement)pista.Parent).VerticalAlignment = VerticalAlignment.Top;
-        }
+        UIElement Otros() => Fila_(Boton("Listas", PantallaListas), Boton("Ajustes", PantallaAjustes));
+        internal async Task Refrescar(int cual) { await Task.Run(() => g0.Recalcular()); Ver(cual); }
 
-        internal async Task Vigilar()
+        static Border Cuadro(string n, string t, Brush c, Action ir)
         {
-            var miCorte = corte = new CancellationTokenSource(); aviso = null;
-            PantallaRevisando("Actualizando las listas de telemetría…", 0, "", null);
-            await Task.Run(() => Parallel.ForEach(Listas.Todas, l => l.Actualizar(false)));
-            await Task.Run(() => { Motor.BuscarAntivirus(); instalados = Motor.LeerInstalados(); });
-            if (miCorte.IsCancellationRequested) return;
-            var v = await Task.Run(() => { var x = new Vigia(); x.Empezar(); return x; });
-            var inicio = DateTime.UtcNow; var total = TimeSpan.FromMinutes(Minutos);
-            while (!miCorte.IsCancellationRequested && DateTime.UtcNow - inicio < total)
+            var b = new Button { Style = (Style)R["Plano"], HorizontalContentAlignment = HorizontalAlignment.Left, Content = Pila(T(n, c, true, 28), T(t, Gris, false, 12.5)) }; b.Click += (s, e) => ir();
+            return new Border { Child = b, BorderBrush = B("#dfe3e5"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(16, 12, 16, 14), Margin = new Thickness(0, 0, 12, 0) };
+        }
+        void PantallaInicio()
+        {
+            var v = g0.Vigia; const string a = "110 230 * 170"; var cuadros = new UniformGrid { Rows = 1, Margin = new Thickness(24, 14, 12, 16) }; var recientes = new StackPanel(); DateTime ultimo = DateTime.MinValue;
+            void Llenar()
             {
-                var falta = total - (DateTime.UtcNow - inicio);
-                PantallaRevisando("Mientras más tiempo, más completo. Lo que se ve queda guardado para la próxima vez.", 1 - falta.TotalSeconds / total.TotalSeconds, "Faltan " + (int)falta.TotalMinutes + " min " + falta.Seconds.ToString("00") + " s     " + v.Ultimo, () => miCorte.Cancel());
-                try { await Task.Delay(1000, miCorte.Token); } catch (TaskCanceledException) { }
+                cuadros.Children.Clear(); var f = filas;
+                cuadros.Children.Add(Cuadro(f.Count(x => x.Visto && x.ConTelemetria).ToString(), "programas vistos enviando telemetría", Fuerte, () => Ver(1)));
+                cuadros.Children.Add(Cuadro(f.Count(x => x.Estado == Estado.Bloqueado).ToString(), "bloqueados", Verde, () => Ver(1)));
+                cuadros.Children.Add(Cuadro(f.Sum(x => x.Cortes).ToString("N0"), "intentos cortados", Verde, () => Ver(1)));
+                cuadros.Children.Add(Cuadro(f.Count(x => x.Sospechoso && !x.ConRespaldo).ToString(), "sospechosos", Ambar, () => Ver(2)));
+                var r = v.Recientes(40); if (r.Count > 0 && r[0].Hora == ultimo) return; if (r.Count > 0) ultimo = r[0].Hora; recientes.Children.Clear();
+                foreach (var x in r)
+                {
+                    var h = Listas.Buscar(x.Sitio); var (t, c) = x.Cortado ? ("Cortado", Verde) : h?.Grupo == 1 ? ("Telemetría", Fuerte) : h != null ? ("Posible telemetría", Ambar) : ("No está en las listas", Gris);
+                    recientes.Children.Add(Renglon(a, false, T(x.Hora.ToString("HH:mm:ss"), Gris), T(x.Programa, null, true), T(x.Sitio), T(t, c, c != Gris, 12)));
+                }
+                if (r.Count == 0) recientes.Children.Add(new Border { Padding = new Thickness(24, 14, 24, 14), Child = T(v.Activo ? "Esperando la primera conexión…" : "La vigilancia está en pausa.", Gris) });
             }
-            aviso = v.Aviso;
-            await Task.Run(() => v.Dispose());
-            filas = await Task.Run(() => Motor.Revisar(instalados, v.Vistos.Values));
-            Ver(0);
+            Llenar();
+            string problema = v.Aviso ?? (Listas.Todas.Any(l => l.Cuantos == 0) ? "Falta bajar alguna lista; revisa tu internet." : null);
+            var titulo = Titulo(v.Activo ? "Vigilando tu PC" : "Vigilancia en pausa", problema ?? (v.Activo ? "Desde " + (v.Desde.Date == DateTime.Today ? "las " + v.Desde.ToString("HH:mm") : "el " + v.Desde.ToString("dd/MM/yyyy HH:mm")) + ". Lo que veo se queda en esta PC." : "Los bloqueos siguen puestos, pero no estoy mirando conexiones."), Otros());
+            Mostrar(ConPestanas(titulo), null, Pila(cuadros, Renglon(a, true, Titulos("Hora", "Programa", "Se conectó a", "Qué es")), recientes), "Si cierras esta ventana, sigo vigilando junto al reloj.",
+                Boton(v.Activo ? "Pausar" : "Reanudar", async () => { await Task.Run(() => g0.Pausar(v.Activo)); Ver(0); }), Boton("Ver qué bloquear", async () => await Refrescar(1), true));
+            ((FrameworkElement)cuadros.Parent).VerticalAlignment = VerticalAlignment.Top; vivo = Llenar;
+        }
+        internal void PantallaAjustes()
+        {
+            var p = new StackPanel(); void Uno(string t, string d, bool v, Action<bool> poner)
+            {
+                var c = new CheckBox { Style = (Style)R["Interruptor"], IsChecked = v, HorizontalAlignment = HorizontalAlignment.Left }; System.Windows.Automation.AutomationProperties.SetName(c, t);
+                c.Click += (s, e) => { try { poner(c.IsChecked == true); } catch (Exception x) { c.IsChecked = !c.IsChecked; MessageBox.Show(this, "No se pudo cambiar: " + x.Message, Title); } }; p.Children.Add(Renglon("* 70", false, Pila(T(t, null, true), Chico(d)), c));
+            }
+            Uno("Iniciar con Windows", "Empieza a vigilar solo, junto al reloj, sin abrir la ventana ni pedir permiso.", Tarea.IniciaConWindows, x => Tarea.IniciaConWindows = x);
+            Uno("Avisarme", "Un aviso cuando un programa nuevo envía telemetría o cuando algo bloqueado se vuelve a encender.", Motor.Ajuste("Avisos", 1) == 1, x => Motor.Ajuste("Avisos", x));
+            Uno("Volver a bloquear solo", "Si una actualización enciende algo que bloqueaste, lo bloqueo otra vez y te lo digo.", Motor.Ajuste("Reaplicar", 0) == 1, x => Motor.Ajuste("Reaplicar", x));
+            p.Children.Add(Renglon("* 190", false, Pila(T("Borrar lo visto", null, true), Chico("Olvida los programas y sitios anotados. Los bloqueos no cambian.")), Boton("Borrar", async () => { if (MessageBox.Show(this, "Se borrará lo que se ha visto hasta ahora. No se puede recuperar.", Title, MessageBoxButton.OKCancel) == MessageBoxResult.OK) { g0.Vigia.Olvidar(); await Refrescar(0); } })));
+            Mostrar(Titulo("Ajustes", "Versión " + typeof(Ventana).Assembly.GetName().Version.ToString(3)), null, p, "Para quitar el programa: Configuración de Windows, Aplicaciones.", Boton("Volver", () => Ver(vista), true));
         }
 
         internal void Ver(int cual)
         {
-            vista = cual;
-            var lista = new StackPanel(); UIElement cabeza;
-            var otros = Fila_(Boton("Listas", PantallaListas), Boton("Revisar de nuevo", async () => await Vigilar()));
-            if (cual == 1) { VerInstalados(otros); return; }
-            var ver = filas.Where(f => cual == 0 ? f.ConTelemetria || f.ConRespaldo : f.Sospechoso && !f.ConRespaldo).ToList();
-            if (cual == 0) ver = ver.OrderBy(f => f.Consejo == "Bloquear" ? 0 : f.Consejo == "Opcional" ? 1 : 2).ToList();
+            vista = cual; if (cual == 0) { PantallaInicio(); return; }
+            var lista = new StackPanel(); UIElement cabeza; var otros = Otros();
+            if (cual == 3) { VerInstalados(otros); return; }
+            var ver = filas.Where(f => cual == 1 ? f.ConTelemetria || f.ConRespaldo : f.Sospechoso && !f.ConRespaldo).ToList();
+            if (cual == 1) ver = ver.OrderBy(f => f.Consejo == "Bloquear" ? 0 : f.Consejo == "Opcional" ? 1 : 2).ThenBy(f => f.Visto ? 0 : 1).ToList();
             const string anchos = "190 * 215 215 90"; cabeza = Renglon(anchos, true, Titulos("Programa", "Qué hace", "Archivo o servicio", "Recomendación", "Bloquear"));
             foreach (var f in ver)
             {
@@ -174,14 +190,14 @@ namespace TelemetriaCanopolis
                     mando = c;
                 }
                 string pierde = f.Estado == Estado.YaApagado ? "Windows ya lo apagó porque usas " + Motor.Antivirus + "." : f.P?.Id == "defender" && Motor.Antivirus != null ? Motor.Antivirus + " debe estar activo." : f.Pierdes;
-                lista.Children.Add(Renglon(anchos, false, nombre, T(f.Hace), Pila(T(f.Archivo, Fuerte, true, 12.5), Chico(f.Nota)), Pila(Etiqueta(f.Consejo), Chico(f.Error != null && f.Estado != Estado.Bloqueado ? f.Error : pierde, f.Error != null && f.Estado != Estado.Bloqueado ? Rojo : null)), mando));
+                lista.Children.Add(Renglon(anchos, false, nombre, Pila(T(f.Hace), Chico(f.Cuando + (f.Cortes > 0 ? ". Intentos cortados: " + f.Cortes.ToString("N0") : ""), f.Visto ? Fuerte : null)), Pila(T(f.Archivo, Fuerte, true, 12.5), Chico(f.Nota)), Pila(Etiqueta(f.Consejo), Chico(f.Error != null && f.Estado != Estado.Bloqueado ? f.Error : pierde, f.Error != null && f.Estado != Estado.Bloqueado ? Rojo : null)), mando));
             }
-            if (ver.Count == 0) lista.Children.Add(new Border { Padding = new Thickness(24), Child = T("No se vio ninguno mientras miraba.", Gris) });
+            if (ver.Count == 0) lista.Children.Add(new Border { Padding = new Thickness(24), Child = T("Todavía no he visto ninguno.", Gris) });
             int n = filas.Count(f => f.Marcado);
-            var t = cual == 0 ? Titulo("Programas que envían datos", ver.Count + " en la lista. Marcados: " + n + ". Nada cambia hasta que presiones Aplicar." + (aviso == null ? "" : " " + aviso), otros)
+            var t = cual == 1 ? Titulo("Programas que envían datos", ver.Count + " en la lista. Marcados: " + n + ". Nada cambia hasta que presiones Aplicar.", otros)
                               : Titulo("Sospechosos", "Se conectaron solos, sin una ventana abierta, a sitios que no están en las listas. No es prueba de que te espíen.", otros);
             var ap = Boton(n == 1 ? "Aplicar 1 cambio" : "Aplicar " + n + " cambios", PantallaConfirmar, true); ap.IsEnabled = n > 0;
-            Mostrar(ConPestanas(t), cabeza, lista, "Antes de aplicar se guarda cómo estaba todo.", Boton("Deshacer cambios", PantallaDeshacer), ap);
+            Mostrar(ConPestanas(t), cabeza, lista, "Antes de aplicar se guarda cómo estaba todo.", Boton("Actualizar", async () => await Refrescar(vista)), Boton("Deshacer cambios", PantallaDeshacer), ap);
         }
 
         string busca = "";
@@ -195,7 +211,7 @@ namespace TelemetriaCanopolis
                 {
                     var suyas = filas.Where(f => i.Conocido != null ? f.P == i.Conocido : f.P == null && i.Carpeta.Length > 3 && (f.Ruta ?? "").StartsWith(i.Carpeta.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)).ToList();
                     var (t, c) = i.Antivirus ? ("Tu antivirus: no se toca", Verde) : suyas.Any(f => f.Estado == Estado.Bloqueado) ? ("Bloqueado", Verde) : suyas.Any(f => f.Consejo == "Bloquear") ? ("Envía telemetría", Fuerte) : suyas.Any(f => f.Consejo == "Opcional") ? ("Posible telemetría", Ambar)
-                        : suyas.Any(f => f.Sospechoso) ? ("Sospechoso", Ambar) : suyas.Count > 0 ? ("Normal", Verde) : ("No se conectó mientras miraba", Gris);
+                        : suyas.Any(f => f.Sospechoso) ? ("Sospechoso", Ambar) : suyas.Count > 0 ? ("Normal", Verde) : ("No visto conectándose", Gris);
                     lista.Children.Add(Renglon(anchos, false, T(i.Nombre, null, true), T(i.Fabricante), T(t, c, c != Gris)));
                 }
             }
@@ -209,7 +225,7 @@ namespace TelemetriaCanopolis
         {
             var p = new StackPanel(); void Dato(string a, string b, Brush c = null) { if (!string.IsNullOrEmpty(b)) { var r = Renglon("200 *", false, T(a, Gris), T(b, c, c != null)); r.BorderThickness = new Thickness(0); ((Grid)r.Child).Margin = new Thickness(24, 5, 24, 5); p.Children.Add(r); } }
             Dato("Qué hace", f.Hace); Dato("Fabricante", f.Fabricante); Dato("Archivo o servicio", f.Archivo, Fuerte); Dato("Dónde está", f.Ruta ?? "No encontré la carpeta."); 
-            Dato("Cómo se bloquea", f.P?.Como ?? "Se cortan los sitios que marques abajo, para toda la PC. El programa no se toca. Si usa DNS seguro propio, puede saltarse el bloqueo."); Dato("Qué pierdes", f.Pierdes); Dato("Aviso", f.P?.Aviso, Rojo); Dato("Fuente", f.P?.Fuente ?? "Lo que se vio en tu PC, comparado con las listas."); Dato("Último problema", f.Error, Rojo);
+            Dato("Cómo se bloquea", f.P?.Como ?? "Se cortan los sitios que marques abajo, para toda la PC. El programa no se toca. Si usa DNS seguro propio, puede saltarse el bloqueo."); Dato("Qué pierdes", f.Pierdes); Dato("Aviso", f.P?.Aviso, Rojo); Dato("Cuándo", f.Cuando); if (f.Lugares.Count(x => !Lista.EsDominio(x.Dominio)) >= 3) Dato("Ojo", "Se conecta a varias direcciones sin nombre. Puede usar su propio DNS y saltarse el bloqueo de sitios.", Ambar); Dato("Fuente", f.P?.Fuente ?? "Lo que se vio en tu PC, comparado con las listas."); Dato("Último problema", f.Error, Rojo);
             if (f.Lugares.Count > 0)
             {
                 const string a = "300 90 * 90"; var h = Renglon(a, true, Titulos("Sitio", "Veces", "Lista o motivo", "Bloquear")); h.Margin = new Thickness(0, 12, 0, 0); p.Children.Add(h);
@@ -217,10 +233,10 @@ namespace TelemetriaCanopolis
                 {
                     FrameworkElement m; if (s.Bloqueado) m = T("Bloqueado", Verde, true, 12); else if (s.PorQueNo != null) m = T("No aplica", Gris, false, 12);
                     else { var c = new CheckBox { Style = (Style)R["Interruptor"], IsChecked = s.Marcado, HorizontalAlignment = HorizontalAlignment.Left }; System.Windows.Automation.AutomationProperties.SetName(c, "Bloquear " + s.Dominio); c.Click += (o, e) => { s.Marcado = c.IsChecked == true; f.Marcado = f.Lugares.Any(x => x.Marcado && !x.Bloqueado) || f.P != null && f.Marcado; }; m = c; }
-                    p.Children.Add(Renglon(a, false, T(s.Dominio, s.Grupo == 1 ? Fuerte : null, s.Grupo == 1), T(s.Veces.ToString()), Pila(T(s.Lista == null ? "No está en las listas" : (s.Grupo == 1 ? "Telemetría: " : "Posible: ") + s.Lista + (string.IsNullOrEmpty(s.Categoria) ? "" : ", " + s.Categoria)), s.PorQueNo == null ? null : Chico(s.PorQueNo)), m));
+                    p.Children.Add(Renglon(a, false, T(s.Dominio, s.Grupo == 1 ? Fuerte : null, s.Grupo == 1), Pila(T(s.Veces.ToString("N0")), s.Cortes > 0 ? Chico(s.Cortes.ToString("N0") + " cortados", Verde) : null), Pila(T(s.Lista == null ? "No está en las listas" : (s.Grupo == 1 ? "Telemetría: " : "Posible: ") + s.Lista + (string.IsNullOrEmpty(s.Categoria) ? "" : ", " + s.Categoria)), s.PorQueNo == null ? null : Chico(s.PorQueNo)), m));
                 }
             }
-            Mostrar(Titulo(f.Nombre, "Recomendación: " + f.Consejo), null, p, f.Estado == Estado.Bloqueado ? "Estado actual: bloqueado" : f.Estado == Estado.YaApagado ? "Estado actual: Windows ya lo apagó" : f.Estado == Estado.Parcial ? "Estado actual: bloqueado en parte" : "Estado actual: sin bloquear", Boton("Volver", () => Ver(vista == 1 ? 0 : vista), true));
+            Mostrar(Titulo(f.Nombre, "Recomendación: " + f.Consejo), null, p, f.Estado == Estado.Bloqueado ? "Estado actual: bloqueado" : f.Estado == Estado.YaApagado ? "Estado actual: Windows ya lo apagó" : f.Estado == Estado.Parcial ? "Estado actual: bloqueado en parte" : "Estado actual: sin bloquear", Boton("Volver", () => Ver(vista), true));
         }
 
         internal void PantallaConfirmar()
@@ -231,11 +247,12 @@ namespace TelemetriaCanopolis
             foreach (var f in van.Where(f => f.P == null || f.P.Id == "adobe")) { var s = f.Lugares.Where(x => x.Marcado && !x.Bloqueado && x.PorQueNo == null).Select(x => x.Dominio).ToList(); if (s.Count > 0) Caja("Cortar sitios de " + f.Nombre, string.Join(", ", s), false); }
             foreach (var f in van.Where(f => f.P?.Aviso != null)) Caja(f.Nombre, f.P.Aviso, true);
             string n = van.Count == 1 ? "1 cambio" : van.Count + " cambios";
-            Mostrar(Titulo("Vas a aplicar " + n, "Antes se guarda cómo estaba todo, para poder deshacerlo."), null, p, "Cierra los navegadores antes, o vuelve a abrirlos después.", Boton("Cancelar", () => Ver(0)), Boton("Aplicar " + n, async () => await Aplicar(van), true));
+            Mostrar(Titulo("Vas a aplicar " + n, "Antes se guarda cómo estaba todo, para poder deshacerlo."), null, p, "Cierra los navegadores antes, o vuelve a abrirlos después.", Boton("Cancelar", () => Ver(1)), Boton("Aplicar " + n, async () => await Aplicar(van), true));
         }
         async Task Aplicar(List<Fila> van)
         {
             foreach (var f in van) { Mostrar(Titulo("Aplicando", f.Nombre), null, new StackPanel(), "Espera un momento…"); await Task.Run(() => Motor.Aplicar(f)); f.Marcado = false; }
+            g0.CambiaronBloqueos();
             PantallaResultado(van);
         }
         internal void PantallaResultado(List<Fila> van)
@@ -249,7 +266,7 @@ namespace TelemetriaCanopolis
                 p.Children.Add(Renglon(a, false, T(f.Nombre, null, true), T(ok ? "Bloqueado" : f.Estado == Estado.Activo ? "No se pudo" : "En parte", ok ? Verde : Rojo, true), T(d)));
             }
             int mal = van.Count - bien;
-            Mostrar(Titulo((bien == 1 ? "1 cambio aplicado" : bien + " cambios aplicados") + (mal > 0 ? ", " + mal + (mal == 1 ? " pendiente" : " pendientes") : ""), "Volví a leer cada ajuste después de cambiarlo."), Renglon(a, true, Titulos("Programa", "Resultado", "Detalle")), p, "", Boton("Deshacer cambios", PantallaDeshacer), Boton("Listo", () => Ver(0), true));
+            Mostrar(Titulo((bien == 1 ? "1 cambio aplicado" : bien + " cambios aplicados") + (mal > 0 ? ", " + mal + (mal == 1 ? " pendiente" : " pendientes") : ""), "Volví a leer cada ajuste después de cambiarlo."), Renglon(a, true, Titulos("Programa", "Resultado", "Detalle")), p, "", Boton("Deshacer cambios", PantallaDeshacer), Boton("Listo", async () => await Refrescar(1), true));
         }
         internal void PantallaDeshacer()
         {
@@ -257,11 +274,12 @@ namespace TelemetriaCanopolis
             foreach (var f in hay) { var s = f.Lugares.Count(x => x.Bloqueado); p.Children.Add(Renglon(a, false, Pila(T(f.Nombre, null, true), Chico(f.Archivo)), T((f.P != null ? "Sus ajustes vuelven a como estaban. " : "") + (s > 0 ? "Se abre el paso a " + s + (s == 1 ? " sitio." : " sitios.") : "") + (f.Error != null ? " " + f.Error : "")), Boton("Deshacer", async () => await Deshacer(new List<Fila> { f })))); }
             if (hay.Count == 0) p.Children.Add(new Border { Padding = new Thickness(24), Child = T("No hay cambios de este programa para deshacer.", Gris) });
             var todo = Boton("Deshacer todo", async () => await Deshacer(hay), true); todo.IsEnabled = hay.Count > 0;
-            Mostrar(Titulo("Deshacer cambios", "Devuelve cada cosa a como estaba antes."), Renglon(a, true, Titulos("Programa", "Qué pasa", "")), p, "Haz esto antes de borrar el programa si quieres dejar todo como estaba.", Boton("Volver", () => Ver(0)), todo);
+            Mostrar(Titulo("Deshacer cambios", "Devuelve cada cosa a como estaba antes."), Renglon(a, true, Titulos("Programa", "Qué pasa", "")), p, "Al desinstalar también puedes deshacer todo.", Boton("Volver", async () => await Refrescar(1)), todo);
         }
         async Task Deshacer(List<Fila> van)
         {
             foreach (var f in van) { Mostrar(Titulo("Deshaciendo", f.Nombre), null, new StackPanel(), "Espera un momento…"); await Task.Run(() => Motor.Deshacer(f)); }
+            g0.CambiaronBloqueos();
             PantallaDeshacer();
         }
         internal void PantallaListas()
@@ -270,14 +288,14 @@ namespace TelemetriaCanopolis
             foreach (var l in Listas.Todas)
             {
                 var c = cajas[l] = new TextBox { Text = l.Url, Padding = new Thickness(6), FontSize = 11.5, BorderBrush = B("#9aa1a4") }; System.Windows.Automation.AutomationProperties.SetName(c, "Dirección de " + l.Nombre);
-                p.Children.Add(Renglon(a, false, Pila(T(l.Nombre, null, true), Chico(l.Grupo == 1 ? "Telemetría" : "Posible telemetría")), T(l.Sitios.Count.ToString("N0")), c, Pila(T(l.Estado, l.Estado == "Al día" ? Verde : Rojo, true, 12), Chico(l.Fecha == null ? "" : "Guardada: " + l.Fecha.Value.ToString("dd/MM/yyyy")))));
+                p.Children.Add(Renglon(a, false, Pila(T(l.Nombre, null, true), Chico(l.Grupo == 1 ? "Telemetría" : "Posible telemetría")), T(l.Cuantos.ToString("N0")), c, Pila(T(l.Estado, l.Estado == "Al día" ? Verde : Rojo, true, 12), Chico(l.Fecha == null ? "" : "Guardada: " + l.Fecha.Value.ToString("dd/MM/yyyy")))));
             }
             async void Ir(bool original)
             {
                 foreach (var x in cajas) { string u = original ? x.Key.Original : x.Value.Text.Trim(); if (u != x.Key.Url) { if (!u.StartsWith("https://")) { MessageBox.Show(this, "La dirección de " + x.Key.Nombre + " debe empezar con https://", Title); return; } x.Key.Url = u; } }
                 Mostrar(Titulo("Actualizando las listas", "Bajo solo lo que cambió."), null, new StackPanel(), "Espera un momento…"); await Task.Run(() => Parallel.ForEach(Listas.Todas, l => l.Actualizar(true))); PantallaListas();
             }
-            Mostrar(Titulo("Listas de telemetría", "Se actualizan solas una vez al día, cuando abres el programa. Si una deja de funcionar, puedes poner aquí su dirección nueva."), Renglon(a, true, Titulos("Lista", "Sitios", "Dirección", "Estado")), p, "", Boton("Volver", () => Ver(vista)), Boton("Direcciones originales", () => Ir(true)), Boton("Guardar y actualizar", () => Ir(false), true));
+            Mostrar(Titulo("Listas de telemetría", "Se actualizan solas una vez al día. Si una deja de funcionar, puedes poner aquí su dirección nueva."), Renglon(a, true, Titulos("Lista", "Sitios", "Dirección", "Estado")), p, "", Boton("Volver", () => Ver(vista)), Boton("Direcciones originales", () => Ir(true)), Boton("Guardar y actualizar", () => Ir(false), true));
         }
     }
 }

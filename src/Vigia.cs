@@ -13,10 +13,12 @@ using Microsoft.Win32;
 
 namespace TelemetriaCanopolis
 {
+    class Dato { public int Veces, Cortes; public DateTime Primera = DateTime.Now, Ultima = DateTime.Now; }
+    class Reciente { public DateTime Hora; public string Programa, Sitio; public bool Cortado; }
     class Visto
     {
         public string Ruta, Servicio = ""; public bool Abierto;
-        public readonly Dictionary<string, int> Sitios = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, Dato> Sitios = new Dictionary<string, Dato>(StringComparer.OrdinalIgnoreCase);
     }
 
     // Anota qué programa se conecta y a dónde. No lee el contenido ni envía nada.
@@ -24,9 +26,14 @@ namespace TelemetriaCanopolis
     {
         const string Registro = "Microsoft-Windows-DNS-Client/Operational", Clave = @"SOFTWARE\Canopolis\Telemetria";
         static readonly string Archivo = Path.Combine(Listas.Carpeta, "vistos.txt");
-        public readonly Dictionary<string, Visto> Vistos = new Dictionary<string, Visto>(StringComparer.OrdinalIgnoreCase);
-        public string Ultimo = ""; public string Aviso, Fallo;
-        readonly object llave = new object();
+        readonly Dictionary<string, Visto> Vistos = new Dictionary<string, Visto>(StringComparer.OrdinalIgnoreCase);
+        readonly LinkedList<Reciente> recientes = new LinkedList<Reciente>();
+        public volatile HashSet<string> Bloqueados = new HashSet<string>();
+        public string Aviso, Fallo; public DateTime Desde; public bool Activo => reloj != null; bool cambio;
+        public List<Visto> Foto() { lock (llave) { Unir(); return Vistos.Values.Select(v => new Visto { Ruta = v.Ruta, Servicio = v.Servicio, Abierto = v.Abierto, Sitios = v.Sitios.ToDictionary(s => s.Key, s => new Dato { Veces = s.Value.Veces, Cortes = s.Value.Cortes, Primera = s.Value.Primera, Ultima = s.Value.Ultima }, StringComparer.OrdinalIgnoreCase) }).ToList(); } }
+        public List<Reciente> Recientes(int n) { lock (llave) return recientes.Take(n).ToList(); }
+        public void Olvidar() { lock (llave) { Vistos.Clear(); recientes.Clear(); Guardar(); } }
+        readonly object llave = new object(), turno = new object();
         readonly Dictionary<int, string> rutas = new Dictionary<int, string>();
         readonly Dictionary<int, string> servicios = new Dictionary<int, string>();
         readonly Dictionary<string, string> nombres = new Dictionary<string, string>();
@@ -39,7 +46,8 @@ namespace TelemetriaCanopolis
 
         public void Empezar()
         {
-            LeerServicios();
+            if (Activo) return;
+            Desde = DateTime.Now; Aviso = Fallo = null; LeerServicios();
             foreach (var p in Process.GetProcesses()) using (p) Ruta(p.Id);
             // Avisa en cuanto arranca un programa, para reconocer también los que duran un instante.
             try { arranques = new ManagementEventWatcher("SELECT ProcessID, ProcessName FROM Win32_ProcessStartTrace"); arranques.EventArrived += (s, e) => { try { Ruta(Convert.ToInt32(e.NewEvent["ProcessID"]), e.NewEvent["ProcessName"] as string); } catch (Exception) { } }; arranques.Start(); } catch (Exception e) { Fallo = e.Message; }
@@ -52,11 +60,12 @@ namespace TelemetriaCanopolis
                 oyente.Enabled = true;
             }
             catch (Exception e) { Aviso = "Windows no dejó ver los nombres de los sitios: " + e.Message; }
-            reloj = new Timer(_ => { if (Monitor.TryEnter(reloj)) try { Mirar(); } catch (Exception) { } finally { Monitor.Exit(reloj); } }, null, 0, 1500);
+            reloj = new Timer(_ => { if (Monitor.TryEnter(turno)) try { Mirar(); } catch (Exception) { } finally { Monitor.Exit(turno); } }, null, 0, 3000);
         }
         public void Dispose()
         {
-            using (var fin = new ManualResetEvent(false)) if (reloj != null && reloj.Dispose(fin)) fin.WaitOne(5000);
+            var r0 = reloj; reloj = null; if (r0 == null) return;
+            using (var fin = new ManualResetEvent(false)) if (r0.Dispose(fin)) fin.WaitOne(5000);
             try { if (oyente != null) { oyente.Enabled = false; oyente.Dispose(); } } catch (Exception) { }
             try { arranques?.Stop(); arranques?.Dispose(); } catch (Exception) { }
             Restablecer(); lock (llave) { Unir(); Guardar(); }
@@ -76,7 +85,7 @@ namespace TelemetriaCanopolis
             {
                 var igual = Vistos.Values.Where(v => v.Ruta.Contains("\\") && Path.GetFileName(v.Ruta).Equals(x.Value.Ruta, StringComparison.OrdinalIgnoreCase)).ToList();
                 if (igual.Count != 1) continue;
-                foreach (var s in x.Value.Sitios) { igual[0].Sitios.TryGetValue(s.Key, out int n); igual[0].Sitios[s.Key] = n + s.Value; }
+                foreach (var s in x.Value.Sitios) { if (igual[0].Sitios.TryGetValue(s.Key, out var n)) { n.Veces += s.Value.Veces; n.Cortes += s.Value.Cortes; if (s.Value.Ultima > n.Ultima) n.Ultima = s.Value.Ultima; if (s.Value.Primera < n.Primera) n.Primera = s.Value.Primera; } else igual[0].Sitios[s.Key] = s.Value; }
                 Vistos.Remove(x.Key);
             }
         }
@@ -110,8 +119,10 @@ namespace TelemetriaCanopolis
                 if (Path.GetFileName(ruta).Equals("svchost.exe", StringComparison.OrdinalIgnoreCase)) servicios.TryGetValue(pid, out serv);
                 string clave = ruta + "|" + serv;
                 if (!Vistos.TryGetValue(clave, out var v)) Vistos[clave] = v = new Visto { Ruta = ruta, Servicio = serv ?? "" };
-                v.Sitios.TryGetValue(sitio, out int n); v.Sitios[sitio] = n + 1;
-                Ultimo = Path.GetFileName(ruta) + "  →  " + sitio;
+                if (!v.Sitios.TryGetValue(sitio, out var n)) v.Sitios[sitio] = n = new Dato();
+                bool corte = Bloqueados.Contains(sitio); if (corte) n.Cortes++; else n.Veces++; n.Ultima = DateTime.Now; cambio = true;
+                string prog = Path.GetFileName(ruta); var u = recientes.First?.Value;
+                if (u == null || u.Programa != prog || u.Sitio != sitio || (DateTime.Now - u.Hora).TotalSeconds > 5) { recientes.AddFirst(new Reciente { Hora = DateTime.Now, Programa = prog, Sitio = sitio, Cortado = corte }); if (recientes.Count > 200) recientes.RemoveLast(); }
             }
         }
 
@@ -119,8 +130,10 @@ namespace TelemetriaCanopolis
         {
             List<(int pid, string sitio, DateTime hora)> p2; lock (llave) { p2 = pendientes.Where(x => DateTime.UtcNow - x.hora < TimeSpan.FromSeconds(30)).ToList(); pendientes.Clear(); }
             foreach (var x in p2) if (Ruta(x.pid) != null) Anotar(x.pid, x.sitio); else lock (llave) pendientes.Add(x);
-            foreach (var p in Process.GetProcesses()) using (p) lock (llave) if (!rutas.ContainsKey(p.Id)) Ruta(p.Id);
-            if (++vuelta % 20 == 0) LeerServicios();
+            // Con el aviso de arranques basta un repaso de vez en cuando; sin él, se mira en cada vuelta.
+            if (Fallo != null || vuelta % 20 == 0) foreach (var p in Process.GetProcesses()) using (p) lock (llave) if (!rutas.ContainsKey(p.Id)) Ruta(p.Id);
+            if (++vuelta % 40 == 0) LeerServicios();
+            if (vuelta % 100 == 0) lock (llave) { if (cambio) Guardar(); cambio = false; if (nombres.Count > 20000) nombres.Clear(); if (conexiones.Count > 20000) conexiones.Clear(); if (rutas.Count > 20000) rutas.Clear(); }
             var abiertos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             EnumWindows((h, _) => { if (IsWindowVisible(h) && GetWindowTextLength(h) > 0) { GetWindowThreadProcessId(h, out int pid); var r = Ruta(pid); if (r != null) abiertos.Add(r); } return true; }, IntPtr.Zero);
             lock (llave) foreach (var v in Vistos.Values) if (abiertos.Contains(v.Ruta)) v.Abierto = true;
@@ -176,13 +189,14 @@ namespace TelemetriaCanopolis
         {
             if (File.Exists(Archivo)) foreach (var l in File.ReadAllLines(Archivo))
                 {
-                    var c = l.Split('\t'); if (c.Length != 5 || !int.TryParse(c[4], out int n)) continue;
+                    var c = l.Split('\t'); if (c.Length < 5 || !int.TryParse(c[4], out int n)) continue;
+                    var d = new Dato { Veces = n }; if (c.Length == 8 && int.TryParse(c[5], out int co) && long.TryParse(c[6], out long p) && long.TryParse(c[7], out long u)) { d.Cortes = co; d.Primera = new DateTime(p); d.Ultima = new DateTime(u); } else d.Primera = d.Ultima = File.GetLastWriteTime(Archivo);
                     string clave = c[0] + "|" + c[1];
                     if (!Vistos.TryGetValue(clave, out var v)) Vistos[clave] = v = new Visto { Ruta = c[0], Servicio = c[1], Abierto = c[2] == "1" };
-                    v.Sitios[c[3]] = n;
+                    v.Sitios[c[3]] = d;
                 }
         }
-        void Guardar() => File.WriteAllLines(Archivo, Vistos.Values.SelectMany(v => v.Sitios.Select(s => string.Join("\t", v.Ruta, v.Servicio, v.Abierto ? "1" : "0", s.Key, s.Value))));
+        void Guardar() => File.WriteAllLines(Archivo, Vistos.Values.SelectMany(v => v.Sitios.Select(s => string.Join("\t", v.Ruta, v.Servicio, v.Abierto ? "1" : "0", s.Key, s.Value.Veces, s.Value.Cortes, s.Value.Primera.Ticks, s.Value.Ultima.Ticks))));
 
         delegate bool Enumerar(IntPtr h, IntPtr l);
         [DllImport("user32.dll")] static extern bool EnumWindows(Enumerar f, IntPtr l);
