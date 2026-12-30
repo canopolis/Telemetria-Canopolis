@@ -15,18 +15,14 @@ jobs:
         run: |
           dotnet build src -c Release -p:Prueba=1 -o prueba
           if ($LASTEXITCODE) { exit 1 }
+          # El Windows de GitHub trae la telemetría apagada: se enciende para probar el bloqueo de verdad.
+          Remove-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection' AllowTelemetry -ErrorAction SilentlyContinue
+          Set-Service DiagTrack -StartupType Automatic; Start-Service DiagTrack; (Get-Service DiagTrack).Status
+          Enable-ScheduledTask -TaskPath '\Microsoft\Windows\Customer Experience Improvement Program\' -TaskName Consolidator -ErrorAction SilentlyContinue | Out-Null
           $p = Start-Process prueba\Telemetria-Canopolis.exe -ArgumentList "$pwd\pantallas" -PassThru
           if (-not $p.WaitForExit(600000)) { $p.Kill(); Write-Output 'TIEMPO AGOTADO' }
           Get-Content pantallas\resultado.txt -Encoding utf8
           if ($p.ExitCode -ne 0) { exit 1 }
-      - name: Guardar pantallas de la prueba
-        if: always()
-        shell: pwsh
-        run: |
-          cd pantallas
-          git init -q -b pantallas-prueba; git add -A
-          git -c user.name=prueba -c user.email=noreply@github.com commit -qm "Pantallas de la prueba"
-          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" pantallas-prueba
       - name: Compilar y publicar
         if: contains(github.event.head_commit.message, '[publicar]')
         shell: pwsh
