@@ -1,0 +1,39 @@
+name: Compilar
+on:
+  push:
+    branches: [main]
+    paths: ['src/**', '.github/workflows/**']
+permissions:
+  contents: write
+jobs:
+  compilar:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Probar en Windows
+        shell: pwsh
+        run: |
+          dotnet build src -c Release -p:Prueba=1 -o prueba
+          if ($LASTEXITCODE) { exit 1 }
+          $p = Start-Process prueba\Telemetria-Canopolis.exe -ArgumentList "$pwd\pantallas" -PassThru
+          if (-not $p.WaitForExit(600000)) { $p.Kill(); Write-Output 'TIEMPO AGOTADO' }
+          Get-Content pantallas\resultado.txt -Encoding utf8
+          if ($p.ExitCode -ne 0) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: pantallas, path: pantallas, retention-days: 1 }
+      - name: Compilar y publicar
+        if: contains(github.event.head_commit.message, '[publicar]')
+        shell: pwsh
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          Remove-Item src\obj -Recurse -Force
+          dotnet build src -c Release -o salida
+          if ($LASTEXITCODE) { exit 1 }
+          $v = ([xml](Get-Content src\TelemetriaCanopolis.csproj)).Project.PropertyGroup.Version
+          Get-ChildItem salida
+          Compress-Archive salida\Telemetria-Canopolis.exe "Telemetria-Canopolis-$v.zip"
+          gh release view "v$v" 2>$null
+          if ($LASTEXITCODE) { gh release create "v$v" "Telemetria-Canopolis-$v.zip" --title "Telemetría Canópolis $v" --notes "Descomprime el zip y abre Telemetria-Canopolis.exe" }
+          else { gh release upload "v$v" "Telemetria-Canopolis-$v.zip" --clobber }
+          exit $LASTEXITCODE
