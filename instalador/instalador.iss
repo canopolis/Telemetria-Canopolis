@@ -25,6 +25,7 @@ OutputBaseFilename=Telemetria-Canopolis-Instalador-{#Version}
 Compression=lzma2
 SolidCompression=yes
 CloseApplications=no
+; Se compila y se prueba en GitHub Actions; ver .github/workflows/compilar.yml
 [Languages]
 Name: "es"; MessagesFile: "compiler:Languages\Spanish.isl"
 [Tasks]
@@ -82,4 +83,3 @@ begin
     RegDeleteKeyIfEmpty(HKLM64, 'SOFTWARE\Canopolis');
   end;
 end;
-; Se compila y se prueba en GitHub Actions; ver .github/workflows/compilar.yml
