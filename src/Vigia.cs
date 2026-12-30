@@ -90,6 +90,22 @@ namespace TelemetriaCanopolis
             }
         }
 
+        // Los que siguen sin ubicar se buscan una vez en las carpetas de lo instalado.
+        readonly HashSet<string> buscados = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public void Ubicar(IEnumerable<string> carpetas)
+        {
+            List<string> faltan; lock (llave) { Unir(); faltan = Vistos.Values.Where(v => !v.Ruta.Contains("\\")).Select(v => v.Ruta).Where(buscados.Add).ToList(); }
+            if (faltan.Count == 0) return;
+            var lista = carpetas.Where(c => c.Length > 3 && Directory.Exists(c)).Concat(new[] { Environment.SystemDirectory }).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            foreach (var n in faltan)
+            {
+                var r = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var c in lista) try { foreach (var a in Directory.EnumerateFiles(c, n, c == Environment.SystemDirectory ? SearchOption.TopDirectoryOnly : SearchOption.AllDirectories)) r.Add(a); } catch (Exception) { }
+                if (r.Count != 1) continue;
+                lock (llave) foreach (var x in Vistos.Where(k => k.Value.Ruta.Equals(n, StringComparison.OrdinalIgnoreCase)).ToList()) { Vistos.Remove(x.Key); x.Value.Ruta = r.First(); Vistos[x.Value.Ruta + "|" + x.Value.Servicio] = x.Value; }
+            }
+        }
+
         void LeerServicios()
         {
             var g = new Dictionary<int, List<string>>();

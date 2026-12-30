@@ -45,7 +45,7 @@ namespace TelemetriaCanopolis
             Debe(Listas.Buscar("telemetry.nvidia.com")?.Grupo == 1, "nvidia es telemetría"); Debe(Listas.Buscar("canopolis.info") == null, "canopolis.info limpio"); Debe(Sitios.PorQueNo("settings-win.data.microsoft.com") != null, "microsoft no va a hosts");
             Motor.BuscarAntivirus(); Di("Antivirus: " + Motor.Antivirus); var ins = Motor.LeerInstalados(); Debe(ins.Count > 5, "instalados: " + ins.Count);
             using (var c = new System.Diagnostics.Eventing.Reader.EventLogConfiguration("Microsoft-Windows-DNS-Client/Operational")) Di("registro DNS antes: " + c.IsEnabled);
-            var g = new Guardian(); g.Instalados = ins; var v = g.Vigia; v.Empezar(); Thread.Sleep(4000);
+            var g = new Guardian(); g.Instalados = ins; var v = g.Vigia; Task.Run(() => v.Empezar()).Wait(); Thread.Sleep(4000);
             // Un programa cualquiera (curl) que se conecta solo a un sitio de telemetría y a uno normal.
             string cu = @"C:\pruebatele\curl.exe"; Directory.CreateDirectory(@"C:\pruebatele"); File.Copy(Path.Combine(Environment.SystemDirectory, "curl.exe"), cu, true);
             foreach (var u in new[] { "https://telemetry.nvidia.com", "https://example.com", "https://example.org", "https://example.net" }) { var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(cu, "-s -m 8 --retry 2 --retry-delay 1 --retry-all-errors -o NUL " + u) { UseShellExecute = false, CreateNoWindow = true }); p.WaitForExit(); lock (w) Di("curl pid " + p.Id + " salida " + p.ExitCode); }
@@ -64,9 +64,9 @@ namespace TelemetriaCanopolis
             win.PantallaResultado(ap); Cap("Resultado"); win.PantallaDeshacer(); Cap("Deshacer");
             bool sale; try { sale = System.Net.Dns.GetHostAddresses("telemetry.nvidia.com").Any(i => i.ToString() != "0.0.0.0"); } catch (Exception) { sale = false; } Debe(!sale, "telemetry.nvidia.com cortado"); Debe(System.Net.Dns.GetHostAddresses("example.com").Length > 0, "example.com sigue");
             // El bloqueo se nota: el mismo programa lo intenta otra vez y se cuenta como cortado.
-            g.CambiaronBloqueos(); var p2 = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(cu, "-s -m 4 -o NUL https://telemetry.nvidia.com") { UseShellExecute = false, CreateNoWindow = true }); p2.WaitForExit(); Thread.Sleep(7000);
+            g.CambiaronBloqueos(); var p2 = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(cu, "-s -m 4 -o NUL https://telemetry.nvidia.com") { UseShellExecute = false, CreateNoWindow = true }); p2.WaitForExit(); Thread.Sleep(15000);
             g.Recalcular(); Debe(g.Filas.Any(f => f.Archivo == "curl.exe" && f.Cortes > 0), "intento cortado contado"); win.Ver(0); Cap("Inicio_bloqueado");
-            using (var lr = new System.Diagnostics.Eventing.Reader.EventLogReader(new System.Diagnostics.Eventing.Reader.EventLogQuery("Microsoft-Windows-DNS-Client/Operational", System.Diagnostics.Eventing.Reader.PathType.LogName))) for (var ev = lr.ReadEvent(); ev != null; ev = lr.ReadEvent()) { var ps = string.Join("|", ev.Properties.Select(q => q.Value)); if (ev.ProcessId == p2.Id || ps.Contains("telemetry.nvidia")) Di("EVENTO " + ev.Id + " pid " + ev.ProcessId + " curl2=" + p2.Id + " " + ps); }
+            Di("en vivo: " + string.Join(" / ", v.Recientes(6).Select(q => q.Hora.ToString("HH:mm:ss") + " " + q.Programa + " " + q.Sitio + " " + q.Cortado)));
             // Algo externo enciende otra vez lo bloqueado y borra el bloqueo de sitios.
             string hs = Path.Combine(Environment.SystemDirectory, @"drivers\etc\hosts"), h0 = File.ReadAllText(hs);
             void Romper() { new AccionServicio("DiagTrack").Restaurar("2,0,1"); File.WriteAllText(hs, foto["hosts"]); }

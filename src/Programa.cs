@@ -86,7 +86,7 @@ namespace TelemetriaCanopolis
         {
             if (minuto % 60 == 59) { Parallel.ForEach(Listas.Todas, l => l.Actualizar(false)); Instalados = Motor.LeerInstalados(); }
             if (minuto % 10 == 0) { Motor.BuscarAntivirus(); CuidarBloqueos(); }
-            minuto++; Recalcular();
+            minuto++; Vigia.Ubicar(Instalados.Select(i => i.Carpeta)); Recalcular();
             var nuevos = Filas.Where(f => f.P == null && f.Estado == Estado.Activo && f.Lugares.Any(s => s.Grupo == 1) && dichos.Add("envia|" + f.Nombre)).Select(f => f.Nombre).ToList();
             // La primera vez habría una lluvia de avisos: se resume en uno.
             if (nuevos.Count > 0) { Avisar(nuevos.Count == 1 ? nuevos[0] + " envía telemetría" : nuevos.Count + " programas envían telemetría", nuevos.Count == 1 ? "Haz clic para ver a dónde y decidir si lo bloqueas." : string.Join(", ", nuevos.Take(4)) + (nuevos.Count > 4 ? "…" : "")); Anotar(); }
