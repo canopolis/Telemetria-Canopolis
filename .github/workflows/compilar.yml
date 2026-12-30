@@ -51,6 +51,10 @@ jobs:
           Debe (-not $a.HasExited) 'sigue vigilando'; Write-Output ("INST CONSUMO memoria privada {0:N0} MB, en uso {1:N0} MB, procesador {2:N2}% de un núcleo" -f ($a.PrivateMemorySize64/1MB), ($a.WorkingSet64/1MB), $cpu)
           $p = Start-Process $ins '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru; Debe ($p.ExitCode -eq 0 -and $a.HasExited) 'actualiza encima cerrando el anterior'
           $vi = Get-Content "$env:ProgramData\Telemetria Canopolis\vistos.txt" -ErrorAction SilentlyContinue; Debe ($vi -match 'telemetry.nvidia.com') 'lo visto se guardó'
+          # Abrir como usuario normal: el acceso directo debe despertar la tarea con permiso, sin preguntar.
+          runas /trustlevel:0x20000 "`"$exe`"" | Out-Null; Start-Sleep 30
+          Get-CimInstance Win32_Process -Filter "Name='Telemetria-Canopolis.exe'" | ForEach-Object { Write-Output "INST PROCESO $($_.CommandLine) sesion $($_.SessionId)" }
+          $i = Get-ScheduledTaskInfo 'Telemetria Canopolis'; Write-Output "INST TAREA resultado $($i.LastTaskResult) a las $($i.LastRunTime) sesion actual $((Get-Process -Id $pid).SessionId)"
           $u = Start-Process "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru; Start-Sleep 5
           Debe (-not (Test-Path $exe)) 'desinstaló'; Debe (-not (Get-ScheduledTask 'Telemetria Canopolis' -ErrorAction SilentlyContinue)) 'sin tarea'
           Debe (-not (Test-Path "$env:ProgramData\Telemetria Canopolis")) 'sin datos'; Debe (-not (Test-Path HKLM:\SOFTWARE\Canopolis)) 'sin registro'

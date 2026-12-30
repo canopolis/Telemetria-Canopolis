@@ -28,7 +28,7 @@ namespace TelemetriaCanopolis
             d.Settings.DisallowStartIfOnBatteries = false; d.Settings.StopIfGoingOnBatteries = false; d.Settings.ExecutionTimeLimit = "PT0S"; d.Settings.MultipleInstances = 2; d.Settings.Priority = 7;
             dynamic t = d.Triggers.Create(9); t.UserId = Motor.Sid; t.Delay = "PT15S"; t.Enabled = conWindows;
             dynamic a = d.Actions.Create(0); a.Path = Assembly.GetExecutingAssembly().Location; a.Arguments = "--bandeja";
-            s.GetFolder("\\").RegisterTaskDefinition(Nombre, d, 6, null, null, 3, null);
+            s.GetFolder("\\").RegisterTaskDefinition(Nombre, d, 6, null, null, 3, "D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;GRGX;;;IU)");
         }
         public static void Borrar() { try { Carpeta().DeleteTask(Nombre, 0); } catch (Exception) { } }
         public static bool Correr() { try { Carpeta().GetTask(Nombre).Run(null); return true; } catch (Exception) { return false; } }
