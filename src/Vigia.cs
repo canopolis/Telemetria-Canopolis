@@ -32,6 +32,7 @@ namespace TelemetriaCanopolis
         readonly Dictionary<string, string> nombres = new Dictionary<string, string>();
         readonly HashSet<string> conexiones = new HashSet<string>();
         readonly int yo = Process.GetCurrentProcess().Id; int dnscache = -1, vuelta;
+        readonly List<(int pid, string sitio, DateTime hora)> pendientes = new List<(int pid, string sitio, DateTime hora)>();
         EventLogWatcher oyente; ManagementEventWatcher arranques; Timer reloj;
 
         public Vigia() { Cargar(); }
@@ -41,7 +42,7 @@ namespace TelemetriaCanopolis
             LeerServicios();
             foreach (var p in Process.GetProcesses()) using (p) Ruta(p.Id);
             // Avisa en cuanto arranca un programa, para reconocer también los que duran un instante.
-            try { arranques = new ManagementEventWatcher("SELECT ProcessID FROM Win32_ProcessStartTrace"); arranques.EventArrived += (s, e) => { try { Ruta(Convert.ToInt32(e.NewEvent["ProcessID"]), true); } catch (Exception) { } }; arranques.Start(); } catch (Exception) { }
+            try { arranques = new ManagementEventWatcher("SELECT ProcessID, ProcessName FROM Win32_ProcessStartTrace"); arranques.EventArrived += (s, e) => { try { Ruta(Convert.ToInt32(e.NewEvent["ProcessID"]), e.NewEvent["ProcessName"] as string); } catch (Exception) { } }; arranques.Start(); } catch (Exception) { }
             try
             {
                 using (var c = new EventLogConfiguration(Registro))
@@ -77,10 +78,8 @@ namespace TelemetriaCanopolis
             lock (llave) foreach (var x in g) { x.Value.Sort(); servicios[x.Key] = string.Join(", ", x.Value); if (x.Value.Contains("Dnscache")) dnscache = x.Key; }
         }
 
-        public static Action<string> Traza;
         void Dns(EventRecord r)
         {
-            Traza?.Invoke("DNS " + r.ProcessId + " " + r.Properties[0].Value + " ruta=" + Ruta(r.ProcessId ?? 0));
             int pid = r.ProcessId ?? 0; string d = (r.Properties[0].Value as string ?? "").TrimEnd('.').ToLowerInvariant();
             if (r.Properties.Count > 4 && r.Properties[4].Value is string res)
                 lock (llave) foreach (var x in res.Split(';')) if (IPAddress.TryParse(x.Trim(), out var ip)) nombres[Ip(ip)] = d;
@@ -92,7 +91,7 @@ namespace TelemetriaCanopolis
         void Anotar(int pid, string sitio)
         {
             if (pid <= 4 || pid == yo) return;
-            string ruta = Ruta(pid); if (ruta == null) return;
+            string ruta = Ruta(pid); if (ruta == null) { lock (llave) pendientes.Add((pid, sitio, DateTime.UtcNow)); return; }
             lock (llave)
             {
                 string serv = "";
@@ -106,6 +105,8 @@ namespace TelemetriaCanopolis
 
         void Mirar()
         {
+            List<(int pid, string sitio, DateTime hora)> p2; lock (llave) { p2 = pendientes.Where(x => DateTime.UtcNow - x.hora < TimeSpan.FromSeconds(30)).ToList(); pendientes.Clear(); }
+            foreach (var x in p2) if (Ruta(x.pid) != null) Anotar(x.pid, x.sitio); else lock (llave) pendientes.Add(x);
             foreach (var p in Process.GetProcesses()) using (p) lock (llave) if (!rutas.ContainsKey(p.Id)) Ruta(p.Id);
             if (++vuelta % 20 == 0) LeerServicios();
             var abiertos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -142,11 +143,16 @@ namespace TelemetriaCanopolis
             if (b.Length == 16) return (b[0] & 0xFE) != 0xFC && b.Any(x => x != 0);
             return !(b[0] == 0 || b[0] == 10 || b[0] >= 224 || (b[0] == 172 && b[1] >= 16 && b[1] < 32) || (b[0] == 192 && b[1] == 168) || (b[0] == 169 && b[1] == 254));
         }
-        string Ruta(int pid, bool nuevo = false)
+        string Ruta(int pid, string arranca = null)
         {
             lock (llave)
             {
-                if (nuevo) { rutas.Remove(pid); servicios.Remove(pid); }
+                if (arranca != null)
+                {
+                    servicios.Remove(pid);
+                    // El aviso puede llegar cuando ya terminó: si lo guardado es de otro programa, vale el nombre.
+                    if (!rutas.TryGetValue(pid, out var r0) || !Path.GetFileName(r0).Equals(arranca, StringComparison.OrdinalIgnoreCase)) rutas[pid] = arranca;
+                }
                 var h = OpenProcess(0x1000, false, pid);
                 if (h != IntPtr.Zero)
                     try { var s = new StringBuilder(1024); int l = s.Capacity; if (QueryFullProcessImageName(h, 0, s, ref l)) return rutas[pid] = s.ToString(); } finally { CloseHandle(h); }
