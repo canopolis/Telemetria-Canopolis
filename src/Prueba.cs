@@ -66,6 +66,7 @@ namespace TelemetriaCanopolis
             // El bloqueo se nota: el mismo programa lo intenta otra vez y se cuenta como cortado.
             g.CambiaronBloqueos(); var p2 = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(cu, "-s -m 4 -o NUL https://telemetry.nvidia.com") { UseShellExecute = false, CreateNoWindow = true }); p2.WaitForExit(); Thread.Sleep(7000);
             g.Recalcular(); Debe(g.Filas.Any(f => f.Archivo == "curl.exe" && f.Cortes > 0), "intento cortado contado"); win.Ver(0); Cap("Inicio_bloqueado");
+            using (var lr = new System.Diagnostics.Eventing.Reader.EventLogReader(new System.Diagnostics.Eventing.Reader.EventLogQuery("Microsoft-Windows-DNS-Client/Operational", System.Diagnostics.Eventing.Reader.PathType.LogName))) for (var ev = lr.ReadEvent(); ev != null; ev = lr.ReadEvent()) { var ps = string.Join("|", ev.Properties.Select(q => q.Value)); if (ev.ProcessId == p2.Id || ps.Contains("telemetry.nvidia")) Di("EVENTO " + ev.Id + " pid " + ev.ProcessId + " curl2=" + p2.Id + " " + ps); }
             // Algo externo enciende otra vez lo bloqueado y borra el bloqueo de sitios.
             string hs = Path.Combine(Environment.SystemDirectory, @"drivers\etc\hosts"), h0 = File.ReadAllText(hs);
             void Romper() { new AccionServicio("DiagTrack").Restaurar("2,0,1"); File.WriteAllText(hs, foto["hosts"]); }
