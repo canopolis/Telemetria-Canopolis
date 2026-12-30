@@ -25,7 +25,7 @@ namespace TelemetriaCanopolis
         const string Registro = "Microsoft-Windows-DNS-Client/Operational", Clave = @"SOFTWARE\Canopolis\Telemetria";
         static readonly string Archivo = Path.Combine(Listas.Carpeta, "vistos.txt");
         public readonly Dictionary<string, Visto> Vistos = new Dictionary<string, Visto>(StringComparer.OrdinalIgnoreCase);
-        public string Ultimo = ""; public string Aviso;
+        public string Ultimo = ""; public string Aviso, Fallo;
         readonly object llave = new object();
         readonly Dictionary<int, string> rutas = new Dictionary<int, string>();
         readonly Dictionary<int, string> servicios = new Dictionary<int, string>();
@@ -42,7 +42,7 @@ namespace TelemetriaCanopolis
             LeerServicios();
             foreach (var p in Process.GetProcesses()) using (p) Ruta(p.Id);
             // Avisa en cuanto arranca un programa, para reconocer también los que duran un instante.
-            try { arranques = new ManagementEventWatcher("SELECT ProcessID, ProcessName FROM Win32_ProcessStartTrace"); arranques.EventArrived += (s, e) => { try { Ruta(Convert.ToInt32(e.NewEvent["ProcessID"]), e.NewEvent["ProcessName"] as string); } catch (Exception) { } }; arranques.Start(); } catch (Exception) { }
+            try { arranques = new ManagementEventWatcher("SELECT ProcessID, ProcessName FROM Win32_ProcessStartTrace"); arranques.EventArrived += (s, e) => { try { Ruta(Convert.ToInt32(e.NewEvent["ProcessID"]), e.NewEvent["ProcessName"] as string); } catch (Exception) { } }; arranques.Start(); } catch (Exception e) { Fallo = e.Message; }
             try
             {
                 using (var c = new EventLogConfiguration(Registro))

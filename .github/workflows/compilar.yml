@@ -19,9 +19,14 @@ jobs:
           if (-not $p.WaitForExit(600000)) { $p.Kill(); Write-Output 'TIEMPO AGOTADO' }
           Get-Content pantallas\resultado.txt -Encoding utf8
           if ($p.ExitCode -ne 0) { exit 1 }
-      - uses: actions/upload-artifact@v4
+      - name: Guardar pantallas de la prueba
         if: always()
-        with: { name: pantallas, path: pantallas, retention-days: 1 }
+        shell: pwsh
+        run: |
+          cd pantallas
+          git init -q -b pantallas-prueba; git add -A
+          git -c user.name=prueba -c user.email=noreply@github.com commit -qm "Pantallas de la prueba"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" pantallas-prueba
       - name: Compilar y publicar
         if: contains(github.event.head_commit.message, '[publicar]')
         shell: pwsh
