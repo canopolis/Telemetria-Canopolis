@@ -32,13 +32,16 @@ namespace TelemetriaCanopolis
         readonly Dictionary<string, string> nombres = new Dictionary<string, string>();
         readonly HashSet<string> conexiones = new HashSet<string>();
         readonly int yo = Process.GetCurrentProcess().Id; int dnscache = -1, vuelta;
-        EventLogWatcher oyente; Timer reloj;
+        EventLogWatcher oyente; ManagementEventWatcher arranques; Timer reloj;
 
         public Vigia() { Cargar(); }
 
         public void Empezar()
         {
             LeerServicios();
+            foreach (var p in Process.GetProcesses()) using (p) Ruta(p.Id);
+            // Avisa en cuanto arranca un programa, para reconocer también los que duran un instante.
+            try { arranques = new ManagementEventWatcher("SELECT ProcessID FROM Win32_ProcessStartTrace"); arranques.EventArrived += (s, e) => { try { Ruta(Convert.ToInt32(e.NewEvent["ProcessID"]), true); } catch (Exception) { } }; arranques.Start(); } catch (Exception) { }
             try
             {
                 using (var c = new EventLogConfiguration(Registro))
@@ -54,6 +57,7 @@ namespace TelemetriaCanopolis
         {
             using (var fin = new ManualResetEvent(false)) if (reloj != null && reloj.Dispose(fin)) fin.WaitOne(5000);
             try { if (oyente != null) { oyente.Enabled = false; oyente.Dispose(); } } catch (Exception) { }
+            try { arranques?.Stop(); arranques?.Dispose(); } catch (Exception) { }
             Restablecer(); lock (llave) Guardar();
         }
         // Deja el registro de Windows como estaba, incluso si el programa se cerró de golpe la vez anterior.
@@ -136,10 +140,11 @@ namespace TelemetriaCanopolis
             if (b.Length == 16) return (b[0] & 0xFE) != 0xFC && b.Any(x => x != 0);
             return !(b[0] == 0 || b[0] == 10 || b[0] >= 224 || (b[0] == 172 && b[1] >= 16 && b[1] < 32) || (b[0] == 192 && b[1] == 168) || (b[0] == 169 && b[1] == 254));
         }
-        string Ruta(int pid)
+        string Ruta(int pid, bool nuevo = false)
         {
             lock (llave)
             {
+                if (nuevo) { rutas.Remove(pid); servicios.Remove(pid); }
                 var h = OpenProcess(0x1000, false, pid);
                 if (h != IntPtr.Zero)
                     try { var s = new StringBuilder(1024); int l = s.Capacity; if (QueryFullProcessImageName(h, 0, s, ref l)) return rutas[pid] = s.ToString(); } finally { CloseHandle(h); }
