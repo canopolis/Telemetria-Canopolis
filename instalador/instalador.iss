@@ -82,3 +82,4 @@ begin
     RegDeleteKeyIfEmpty(HKLM64, 'SOFTWARE\Canopolis');
   end;
 end;
+; Se compila y se prueba en GitHub Actions; ver .github/workflows/compilar.yml
